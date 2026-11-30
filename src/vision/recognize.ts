@@ -1,3 +1,4 @@
+import cvModule from "@techstark/opencv-js";
 import { centroid, orderCardCorners, polygonArea } from "./geometry.ts";
 import { isRank, isSuit, LIMITS, scoreRank, scoreSuit, type Library } from "./library.ts";
 import { segmentAttempts, type CornerParts } from "./segment.ts";
@@ -32,8 +33,7 @@ type DebugInfo = {
 };
 
 export async function loadOpenCv(): Promise<any> {
-  const mod = await import("@techstark/opencv-js");
-  const cv = await mod.default;
+  const cv = await cvModule;
   if (!cv?.Mat) throw new Error("OpenCV failed to start on this device.");
   return cv;
 }

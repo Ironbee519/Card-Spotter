@@ -4,22 +4,35 @@ Point your phone camera at one face-up playing card. The page reads the rank and
 
 The reading happens on the phone. The picture is not uploaded.
 
-## Open it
+## Open it on your phone
 
-The app is a web page, so it works on an iPhone and on Android without the App Store or the Play Store.
+[https://opt-brought-clean-visited.trycloudflare.com](https://opt-brought-clean-visited.trycloudflare.com)
 
-1. Open the page in the phone’s browser. The address has to start with `https://` (or be `localhost` on the same computer). Browsers will not turn the camera on for a plain `http://` address.
-2. Allow the camera when asked. You should see the live camera. Hold one face-up card in view, corner index showing (the little rank and suit in the corner).
-3. When the read is steady, the page names the card, for example **Queen of Diamonds**. If it is not sure, it says so and does not guess.
+That address is public https, so an iPhone or Android browser is allowed to use the camera. It is not an App Store or Play Store install.
 
-To keep it on the home screen:
+1. Open the link in Safari (iPhone) or Chrome (Android).
+2. Wait through “Getting ready.” The first load downloads the recognizer, about 4 MB, so a slow connection takes a little while.
+3. Tap **Allow** when the browser asks for the camera. If you tapped Don’t Allow earlier: on iPhone, Settings → Safari → Camera → Allow, or the AA menu in the address bar. On Android, tap the lock icon in the address bar, then Permissions → Camera → Allow, and reload.
+4. Hold one face-up card in the frame, with the corner rank and suit visible. When the read is steady, the page names the card. If it is not sure, it says so and does not guess.
 
-- **iPhone:** open it in Safari, tap Share, then **Add to Home Screen**.
-- **Android:** open it in Chrome, tap the menu, then **Install app** or **Add to Home screen**.
+To put it on the home screen: on iPhone, Share → **Add to Home Screen**. On Android, the Chrome menu → **Install app** or **Add to Home screen**.
 
-The first open downloads the recognizer (about 4 MB). After you add it to the home screen, it can work without a connection.
+**Try a sample** and **Use a photo** work even if the camera is blocked.
 
-There is also **Try a sample** and **Use a photo**, for a desk with no camera or for a picture you already took.
+This https address is a temporary tunnel from the computer that is serving the built app. Cloudflare does not promise it will stay up. If the link stops loading, the tunnel has stopped. A lasting address needs the step in the next section. You can also start a new tunnel yourself with the commands under “Run it yourself.”
+
+## A lasting address
+
+There is no permanent public site yet, and this machine cannot create one.
+
+- The Origin repository is private, and Origin does not host the built page.
+- Nothing here is logged into Vercel or Netlify, so those hosts are not connected.
+
+To get a URL that stays up, connect Vercel (or another static host) to this Origin repository:
+
+1. In Vercel, import the Origin repository. If Vercel cannot see it because the repo is private, grant that Vercel account access, or publish the repository.
+2. Build command: `npm run build`. Output directory: `dist`.
+3. Deploy, then open the `https://….vercel.app` address on the phone and allow the camera, as above.
 
 ## Run it yourself
 
@@ -65,6 +78,7 @@ Checked on this computer, not on a real iPhone or Android camera:
 - A light gray table: 22 of 52 named, the rest left blank, none named wrong.
 - A blank table, visual noise, and a tiny card did not produce a reading.
 - In the browser, a stand-in camera showing the ace of spades was named **Ace of Spades**, and the three sample photos were named correctly. The page did not report any script errors.
-- A real phone camera was not available here, so lighting, focus, and the exact iPhone or Android camera screen are still for you to try.
+- The production build was opened through the public https address above. With no camera attached it said the camera was missing, and **Try a sample** named the ace of spades.
+- A real phone camera was not available here, so lighting, focus, and the exact iPhone or Android permission sheet are still for you to try.
 
 The card artwork used for templates, tests, and the sample photos is the public-domain English pattern deck by Dmitry Fomin (CC0, Wikimedia Commons).

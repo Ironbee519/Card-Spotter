@@ -26,11 +26,11 @@ export default defineConfig({
         ],
       },
       workbox: {
-        maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
+        maximumFileSizeToCacheInBytes: 20 * 1024 * 1024,
         globPatterns: ["**/*.{js,css,html,svg,png,json,wasm,ico}"],
       },
     }),
   ],
-  server: { host: "0.0.0.0", port: 43123, strictPort: true },
-  preview: { host: "0.0.0.0", port: 43123, strictPort: true },
+  server: { host: "0.0.0.0", port: 43123, strictPort: true, allowedHosts: true },
+  preview: { host: "0.0.0.0", port: 43124, strictPort: true, allowedHosts: true },
 });

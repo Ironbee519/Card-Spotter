@@ -288,10 +288,11 @@ export function useScanner(): ScannerState {
         engineRef.current = engine;
         void startCamera();
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (cancelled) return;
+        const detail = error instanceof Error ? error.message : "Reload the page and try again.";
         setPhase("blocked");
-        setProblem("The recognizer didn’t start. Reload the page and try again.");
+        setProblem(`The recognizer didn’t start. ${detail}`);
       });
     return () => {
       cancelled = true;
