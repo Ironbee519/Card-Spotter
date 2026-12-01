@@ -1,12 +1,14 @@
 # Card Spotter
 
-Point your phone camera at one face-up playing card. The page reads the rank and suit — Ace of Spades, 10 of Hearts, and the rest of a normal 52-card deck — and shows that name on the screen. It does not keep score, follow a game, or count cards.
+Point your phone camera at one face-up playing card. The page reads the rank and suit — Ace of Spades, 10 of Hearts, and the rest of a normal 52-card deck — and shows that name on the screen. It does not keep score or follow a game.
+
+The Combos tab is for Texas Hold’em. Put in your two hole cards and the board (from the camera, or by tapping a rank and a suit). On the flop and the turn it runs out every remaining card and shows your equity. On the river it counts all 990 opponent hands: how many beat you, tie, or lose.
 
 The reading happens on the phone. The picture is not uploaded.
 
 ## Open it on your phone
 
-[https://opt-brought-clean-visited.trycloudflare.com](https://opt-brought-clean-visited.trycloudflare.com)
+[https://pill-mike-update-warranties.trycloudflare.com](https://pill-mike-update-warranties.trycloudflare.com)
 
 That address is public https, so an iPhone or Android browser is allowed to use the camera. It is not an App Store or Play Store install.
 
@@ -79,6 +81,8 @@ Checked on this computer, not on a real iPhone or Android camera:
 - A blank table, visual noise, and a tiny card did not produce a reading.
 - In the browser, a stand-in camera showing the ace of spades was named **Ace of Spades**, and the three sample photos were named correctly. The page did not report any script errors.
 - The production build was opened through the public https address above. With no camera attached it said the camera was missing, and **Try a sample** named the ace of spades.
+- Combo maths: a royal flush on the board ties all 990 hands; the nut royal is never beaten; quad nines with an ace kicker is never beaten; a 9-out flush draw is a flush (or straight flush) 35.0% of the time by the river and 19.6% on the turn. Category counts add up. A separate brute-force scorer matched the evaluator on random 5-, 6-, and 7-card hands.
+- On the public page, A♠ K♠ on Q♠ J♠ 2♥, then 4♦, then 9♠, showed flop, turn, and river. The river hand was “Flush, ace high,” and 1 of 990 hands beat it (8♠ 10♠, a straight flush).
 - A real phone camera was not available here, so lighting, focus, and the exact iPhone or Android permission sheet are still for you to try.
 
 The card artwork used for templates, tests, and the sample photos is the public-domain English pattern deck by Dmitry Fomin (CC0, Wikimedia Commons).

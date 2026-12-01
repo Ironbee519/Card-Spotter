@@ -1,5 +1,6 @@
 import { Camera, ImagePlus, SwitchCamera, Zap, ZapOff } from "lucide-react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { CombosScreen } from "./components/CombosScreen.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { useScanner } from "./hooks/useScanner.ts";
 import { SUIT_SYMBOL, cardName, isRedSuit } from "./lib/names.ts";
@@ -10,6 +11,7 @@ export default function App() {
   const scanner = useScanner();
   const fileRef = useRef<HTMLInputElement>(null);
   const sampleRef = useRef(0);
+  const [tab, setTab] = useState<"spot" | "combos">("spot");
   const nav = navigator as Navigator & { standalone?: boolean };
   const installed = window.matchMedia("(display-mode: standalone)").matches || nav.standalone === true;
 
@@ -18,7 +20,15 @@ export default function App() {
 
   return (
     <main className="device">
-      <div className="stage">
+      <nav className="tabs" aria-label="Sections">
+        <button type="button" data-tab="spot" aria-selected={tab === "spot"} onClick={() => setTab("spot")}>
+          Spotter
+        </button>
+        <button type="button" data-tab="combos" aria-selected={tab === "combos"} onClick={() => setTab("combos")}>
+          Combos
+        </button>
+      </nav>
+      <div className={tab === "spot" ? "stage" : "stage stage-parked"}>
         <video
           ref={scanner.videoRef}
           autoPlay
@@ -49,7 +59,11 @@ export default function App() {
         </header>
       </div>
 
-      <section className="sheet" aria-live="polite">
+      <div className="combos-wrap" hidden={tab !== "combos"}>
+        <CombosScreen seen={scanner.card} />
+      </div>
+
+      <section className="sheet" aria-live="polite" hidden={tab !== "spot"}>
         <div className="readout">
           {scanner.card ? (
             <div className="pip" style={{ color: suitColor }} aria-hidden="true">
