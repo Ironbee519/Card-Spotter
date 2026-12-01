@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
-import { cardGlyph, cardId, isRedId, PICK_RANKS, PICK_SUITS } from "../combos/cards.ts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { cardGlyph, cardId, isRedId, PICK_RANKS, PICK_SUITS, rankOf, suitOf } from "../combos/cards.ts";
+import { layoutFromTracks, setTrackRole, stepTracks, type Track } from "../combos/assign.ts";
 import type { CategoryRow, ComboReport, OpponentHand } from "../combos/enumerate.ts";
 import { formatPct } from "../combos/enumerate.ts";
 import { useReport } from "../combos/useReport.ts";
-import { SUIT_SYMBOL } from "../lib/names.ts";
-import type { Rank, Suit } from "../vision/types.ts";
+import { SUIT_SYMBOL, cardName } from "../lib/names.ts";
+import type { CardHit, Rank, Suit } from "../vision/types.ts";
 
 type Slot = "h0" | "h1" | "b0" | "b1" | "b2" | "b3" | "b4";
 
@@ -12,9 +13,17 @@ const SLOTS: Slot[] = ["h0", "h1", "b0", "b1", "b2", "b3", "b4"];
 
 type ListMode = { kind: "beats" } | { kind: "category"; category: CategoryRow["category"] } | null;
 
-type Seen = { rank: Rank; suit: Suit } | null;
+type FrameSight = { rank: Rank; suit: Suit; x: number; y: number; confidence: number };
 
-export function CombosScreen({ seen }: { seen: Seen }) {
+export function CombosScreen({
+  registerFrame,
+  setLockedKeys,
+  bindTap,
+}: {
+  registerFrame: (fn: (sights: FrameSight[], lockNow: boolean) => void) => void;
+  setLockedKeys: (keys: Set<string>) => void;
+  bindTap: (fn: (hit: CardHit) => void) => void;
+}) {
   const [cards, setCards] = useState<Record<Slot, number | null>>({
     h0: null,
     h1: null,
@@ -28,12 +37,48 @@ export function CombosScreen({ seen }: { seen: Seen }) {
   const [pickedRank, setPickedRank] = useState<Rank | null>(null);
   const [notice, setNotice] = useState("");
   const [listMode, setListMode] = useState<ListMode>(null);
+  const [menu, setMenu] = useState<{ rank: Rank; suit: Suit } | null>(null);
+  const tracksRef = useRef<Track[]>([]);
+  const manualRef = useRef<Set<Slot>>(new Set());
+  const cardsRef = useRef(cards);
+  const sigRef = useRef("");
 
   const used = useMemo(() => {
     const ids = new Set<number>();
     for (const id of Object.values(cards)) if (id != null) ids.add(id);
     return ids;
   }, [cards]);
+
+  const publish = useCallback((tracks: Track[]) => {
+    tracksRef.current = tracks;
+    const blocked = new Set<number>();
+    for (const slot of manualRef.current) {
+      const id = cardsRef.current[slot];
+      if (id != null) blocked.add(id);
+    }
+    const layout = layoutFromTracks(tracks.filter((track) => !blocked.has(cardId(track.rank, track.suit))));
+    const next = applyLayout(cardsRef.current, layout, manualRef.current);
+    const signature = SLOTS.map((slot) => next[slot] ?? "-").join(",");
+    if (signature !== sigRef.current) {
+      sigRef.current = signature;
+      cardsRef.current = next;
+      setCards(next);
+      setListMode(null);
+    }
+    setLockedKeys(new Set(tracks.filter((track) => track.locked && !track.removed).map((track) => `${track.rank}${track.suit}`)));
+  }, [setLockedKeys]);
+
+  useEffect(() => {
+    registerFrame((sights, lockNow) => {
+      const tracks = stepTracks(tracksRef.current, sights, lockNow);
+      publish(tracks);
+    });
+    bindTap((hit) => setMenu({ rank: hit.rank, suit: hit.suit }));
+    return () => {
+      registerFrame(() => {});
+      bindTap(() => {});
+    };
+  }, [bindTap, publish, registerFrame]);
 
   const hole = cards.h0 != null && cards.h1 != null ? ([cards.h0, cards.h1] as [number, number]) : null;
   const board = [cards.b0, cards.b1, cards.b2, cards.b3, cards.b4].filter((id): id is number => id != null);
@@ -47,7 +92,25 @@ export function CombosScreen({ seen }: { seen: Seen }) {
     }
     setNotice("");
     setListMode(null);
-    setCards((current) => ({ ...current, [slot]: id }));
+    manualRef.current.add(slot);
+    const rank = rankOf(id);
+    const suit = suitOf(id);
+    const role = slot.startsWith("h") ? "hole" : "board";
+    let tracks = tracksRef.current;
+    if (!tracks.some((track) => track.rank === rank && track.suit === suit)) {
+      tracks = [
+        ...tracks,
+        { rank, suit, x: role === "hole" ? 0.3 : 0.5, y: role === "hole" ? 0.82 : 0.28, confidence: 1, frames: 3, misses: 0, locked: true, role, removed: false },
+      ];
+    } else {
+      tracks = setTrackRole(tracks, rank, suit, role);
+    }
+    const next = { ...cardsRef.current, [slot]: id };
+    cardsRef.current = next;
+    sigRef.current = SLOTS.map((item) => next[item] ?? "-").join(",");
+    setCards(next);
+    tracksRef.current = tracks;
+    setLockedKeys(new Set(tracks.filter((track) => track.locked && !track.removed).map((track) => `${track.rank}${track.suit}`)));
     setEditing(null);
     setPickedRank(null);
   }
@@ -55,34 +118,40 @@ export function CombosScreen({ seen }: { seen: Seen }) {
   function clearSlot(slot: Slot) {
     setNotice("");
     setListMode(null);
-    setCards((current) => {
-      const next = { ...current, [slot]: null };
-      if (slot.startsWith("b")) {
-        const index = Number(slot.slice(1));
-        for (let i = index; i < 5; i++) next[`b${i}` as Slot] = null;
-      }
-      return next;
-    });
+    const next = { ...cardsRef.current };
+    const cleared: number[] = [];
+    const slots = slot.startsWith("b") ? (["b0", "b1", "b2", "b3", "b4"] as Slot[]).slice(Number(slot.slice(1))) : [slot];
+    for (const item of slots) {
+      if (next[item] != null) cleared.push(next[item]!);
+      next[item] = null;
+      manualRef.current.add(item);
+    }
+    let tracks = tracksRef.current;
+    for (const id of cleared) tracks = setTrackRole(tracks, rankOf(id), suitOf(id), "removed");
+    cardsRef.current = next;
+    sigRef.current = SLOTS.map((item) => next[item] ?? "-").join(",");
+    setCards(next);
+    tracksRef.current = tracks;
     setEditing(null);
     setPickedRank(null);
   }
 
-  function addSeen() {
-    if (!seen) return;
-    const id = cardId(seen.rank, seen.suit);
-    if (used.has(id)) {
-      setNotice(`${cardGlyph(id)} is already in the hand.`);
-      return;
+  function chooseRole(role: "hole" | "board" | "removed") {
+    if (!menu) return;
+    let tracks = tracksRef.current;
+    if (!tracks.some((track) => track.rank === menu.rank && track.suit === menu.suit)) {
+      tracks = stepTracks(tracks, [{ rank: menu.rank, suit: menu.suit, x: 0.5, y: role === "hole" ? 0.82 : 0.28, confidence: 1 }], true);
     }
-    const slot = SLOTS.find((item) => cards[item] == null && slotEnabled(item, cards));
-    if (!slot) {
-      setNotice("Every spot is filled. Remove a card first.");
-      return;
+    tracks = setTrackRole(tracks, menu.rank, menu.suit, role);
+    for (const slot of SLOTS) {
+      const id = cardsRef.current[slot];
+      if (id != null && rankOf(id) === menu.rank && suitOf(id) === menu.suit) manualRef.current.delete(slot);
     }
-    place(slot, id);
+    publish(tracks);
+    setMenu(null);
+    setNotice(role === "removed" ? "Removed that card." : role === "hole" ? "Moved to your hand." : "Moved to the board.");
   }
 
-  const seenId = seen ? cardId(seen.rank, seen.suit) : null;
   const stageName = report ? stageTitle(report.stage) : contiguousBoard.length >= 3 && hole ? "Flop" : null;
 
   return (
@@ -123,17 +192,24 @@ export function CombosScreen({ seen }: { seen: Seen }) {
         </div>
       </div>
 
+      <p className="combos-note">
+        The camera fills these in on its own. The two cards nearest the bottom are your hand when a gap separates them from the rest. Otherwise every card goes on the board, left to right. A card is kept only after it reads the same way for a moment. Tap a box in the picture to move it or take it off.
+      </p>
       <div className="combos-actions">
-        <button type="button" className="text-btn" onClick={addSeen} disabled={!seen || (seenId != null && used.has(seenId))}>
-          {seen ? `Add ${cardGlyph(cardId(seen.rank, seen.suit))} from the camera` : "Camera card shows up here"}
-        </button>
         <button
           type="button"
           className="text-btn"
           onClick={() => {
-            setCards({ h0: null, h1: null, b0: null, b1: null, b2: null, b3: null, b4: null });
+            tracksRef.current = [];
+            manualRef.current = new Set();
+            sigRef.current = "";
+            const empty = { h0: null, h1: null, b0: null, b1: null, b2: null, b3: null, b4: null };
+            cardsRef.current = empty;
+            setCards(empty);
             setListMode(null);
+            setMenu(null);
             setNotice("");
+            setLockedKeys(new Set());
           }}
         >
           Clear all
@@ -153,6 +229,27 @@ export function CombosScreen({ seen }: { seen: Seen }) {
       ) : null}
 
       </div>
+      {menu ? (
+        <div className="picker" role="dialog" aria-label="Move this card">
+          <div className="picker-top">
+            <strong>{cardName(menu.rank, menu.suit)}</strong>
+            <button type="button" className="text-btn" onClick={() => setMenu(null)}>
+              Close
+            </button>
+          </div>
+          <div className="suit-row">
+            <button type="button" className="rank-btn" onClick={() => chooseRole("hole")}>
+              Your hand
+            </button>
+            <button type="button" className="rank-btn" onClick={() => chooseRole("board")}>
+              Board
+            </button>
+            <button type="button" className="rank-btn" onClick={() => chooseRole("removed")}>
+              Remove
+            </button>
+          </div>
+        </div>
+      ) : null}
       {editing ? (
         <div className="picker" role="dialog" aria-label="Choose a card">
           <div className="picker-top">
@@ -392,6 +489,28 @@ function slotEnabled(slot: Slot, cards: Record<Slot, number | null>): boolean {
   if (slot === "b3") return cards.b0 != null && cards.b1 != null && cards.b2 != null;
   if (slot === "b4") return cards.b3 != null;
   return true;
+}
+
+function applyLayout(
+  current: Record<Slot, number | null>,
+  layout: { hole: [number | null, number | null]; board: number[] },
+  manual: Set<Slot>,
+): Record<Slot, number | null> {
+  const values: Record<Slot, number | null> = {
+    h0: layout.hole[0],
+    h1: layout.hole[1],
+    b0: layout.board[0] ?? null,
+    b1: layout.board[1] ?? null,
+    b2: layout.board[2] ?? null,
+    b3: layout.board[3] ?? null,
+    b4: layout.board[4] ?? null,
+  };
+  const next = { ...current };
+  for (const slot of SLOTS) {
+    if (manual.has(slot)) continue;
+    next[slot] = values[slot];
+  }
+  return next;
 }
 
 function contiguous(board: (number | null)[]): number[] {

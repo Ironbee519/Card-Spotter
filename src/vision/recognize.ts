@@ -164,11 +164,11 @@ function dedupeHits(hits: CardHit[]): CardHit[] {
   const kept: CardHit[] = [];
   for (const hit of ordered) {
     const sameCard = kept.some((other) => {
-      if (other.rank !== hit.rank || other.suit !== hit.suit) {
+        if (other.rank !== hit.rank || other.suit !== hit.suit) {
         if (!other.quad || !hit.quad) return false;
         const a = centroid(other.quad);
         const b = centroid(hit.quad);
-        return Math.hypot(a.x - b.x, a.y - b.y) < 50;
+        return Math.hypot(a.x - b.x, a.y - b.y) < imageSpan(other.quad) * 0.35;
       }
       if (!other.quad || !hit.quad) return true;
       const a = centroid(other.quad);
@@ -177,7 +177,7 @@ function dedupeHits(hits: CardHit[]): CardHit[] {
     });
     if (!sameCard) kept.push(hit);
   }
-  return kept.slice(0, 3);
+  return kept.slice(0, 8);
 }
 
 function imageSpan(quad: Point[]): number {
@@ -252,7 +252,7 @@ function findCardQuads(cv: any, image: ImageRGBA): Point[][] {
       for (let i = 0; i < contours.size(); i++) {
         const contour = contours.get(i);
         const area = cv.contourArea(contour);
-        if (area < frameArea * 0.045 || area > frameArea * 0.97) {
+        if (area < frameArea * 0.015 || area > frameArea * 0.97) {
           contour.delete();
           continue;
         }
@@ -265,7 +265,7 @@ function findCardQuads(cv: any, image: ImageRGBA): Point[][] {
           if (fourCorners) {
             const pts = pointsOf(approx);
             const ordered = pts && orderCardCorners(pts);
-            if (ordered && polygonArea(ordered) > frameArea * 0.04) {
+            if (ordered && polygonArea(ordered) > frameArea * 0.012) {
               quads.push(ordered);
               foundQuad = true;
             }
@@ -314,7 +314,7 @@ function dedupeQuads(quads: Point[][]): Point[][] {
       return distance < size * 0.2 && areaRatio > 0.82;
     });
     if (!duplicate) kept.push(quad);
-    if (kept.length >= 6) break;
+    if (kept.length >= 10) break;
   }
   return kept.map((item) => item.quad);
 }

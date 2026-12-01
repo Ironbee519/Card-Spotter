@@ -101,14 +101,9 @@ input {
   color: var(--ink);
 }
 
-.stage-parked {
-  position: absolute;
-  width: 2px;
-  height: 2px;
-  flex: none;
-  opacity: 0;
-  pointer-events: none;
-  overflow: hidden;
+.stage-scan {
+  flex: 0 0 34vh;
+  min-height: 180px;
 }
 
 .topbar {

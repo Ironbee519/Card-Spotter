@@ -4,6 +4,7 @@ import { CombosScreen } from "./components/CombosScreen.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { useScanner } from "./hooks/useScanner.ts";
 import { SUIT_SYMBOL, cardName, isRedSuit } from "./lib/names.ts";
+import type { CardHit } from "./vision/types.ts";
 
 const SAMPLES = ["/samples/ace-of-spades.jpg", "/samples/ten-of-hearts.jpg", "/samples/queen-of-diamonds.jpg"];
 
@@ -12,9 +13,11 @@ export default function App() {
   const fileRef = useRef<HTMLInputElement>(null);
   const sampleRef = useRef(0);
   const [tab, setTab] = useState<"spot" | "combos">("spot");
+  const tapRef = useRef<(hit: CardHit) => void>(() => {});
   const nav = navigator as Navigator & { standalone?: boolean };
   const installed = window.matchMedia("(display-mode: standalone)").matches || nav.standalone === true;
 
+  scanner.setMulti(tab === "combos");
   const suitColor = scanner.card && isRedSuit(scanner.card.suit) ? "var(--red)" : "var(--ink)";
   const showGuide = scanner.phase === "live" && !scanner.card && scanner.hint === "searching";
 
@@ -28,7 +31,7 @@ export default function App() {
           Combos
         </button>
       </nav>
-      <div className={tab === "spot" ? "stage" : "stage stage-parked"}>
+      <div className={tab === "spot" ? "stage" : "stage stage-scan"}>
         <video
           ref={scanner.videoRef}
           autoPlay
@@ -37,12 +40,20 @@ export default function App() {
           style={{ visibility: scanner.stillUrl ? "hidden" : "visible" }}
         />
         {scanner.stillUrl ? <img src={scanner.stillUrl} alt="The photo being read" /> : null}
-        <canvas ref={scanner.overlayRef} />
-        {showGuide ? <div className="guide" aria-hidden="true" /> : null}
+        <canvas
+          ref={scanner.overlayRef}
+          style={{ pointerEvents: tab === "combos" ? "auto" : "none" }}
+          onClick={(event) => {
+            if (tab !== "combos") return;
+            const hit = scanner.pickAt(event.clientX, event.clientY);
+            if (hit) tapRef.current(hit);
+          }}
+        />
+        {showGuide && tab === "spot" ? <div className="guide" aria-hidden="true" /> : null}
         <header className="topbar">
           <div>
-            <h1>Card Spotter</h1>
-            <p>Rank and suit, on this phone</p>
+            <h1>{tab === "combos" ? "Scanning the table" : "Card Spotter"}</h1>
+            <p>{tab === "combos" ? "Hold steady until the boxes turn solid" : "Rank and suit, on this phone"}</p>
           </div>
           <div className="flex gap-2">
             {scanner.torchAvailable ? (
@@ -60,7 +71,7 @@ export default function App() {
       </div>
 
       <div className="combos-wrap" hidden={tab !== "combos"}>
-        <CombosScreen seen={scanner.card} />
+        <CombosScreen registerFrame={scanner.registerFrame} setLockedKeys={scanner.setLockedKeys} bindTap={(fn) => { tapRef.current = fn; }} />
       </div>
 
       <section className="sheet" aria-live="polite" hidden={tab !== "spot"}>

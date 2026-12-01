@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { SUIT_SYMBOL, isRedSuit } from "../lib/names.ts";
+import { centroid, pointInPolygon } from "../vision/geometry.ts";
 import { createEngine, type Engine } from "../vision/engine.ts";
 import type { CardHit, Point, Recognition } from "../vision/types.ts";
 
@@ -21,6 +23,10 @@ export type ScannerState = {
   openFile: (file: File) => void;
   openSample: (url: string) => void;
   resumeCamera: () => void;
+  setMulti: (on: boolean) => void;
+  setLockedKeys: (keys: Set<string>) => void;
+  registerFrame: (fn: (sights: { rank: CardHit["rank"]; suit: CardHit["suit"]; x: number; y: number; confidence: number }[], lockNow: boolean) => void) => void;
+  pickAt: (clientX: number, clientY: number) => CardHit | null;
 };
 
 const SEARCHING = "Show one face-up card. Keep the whole card in view, with a corner index visible.";
@@ -43,6 +49,11 @@ export function useScanner(): ScannerState {
     misses: 0,
   });
   const stillUrlRef = useRef<string | null>(null);
+  const multiRef = useRef(false);
+  const lockedKeysRef = useRef<Set<string>>(new Set());
+  const onFrameRef = useRef<(sights: { rank: CardHit["rank"]; suit: CardHit["suit"]; x: number; y: number; confidence: number }[], lockNow: boolean) => void>(() => {});
+  const frameSizeRef = useRef({ w: 0, h: 0 });
+  const lastHitsRef = useRef<CardHit[]>([]);
 
   const [phase, setPhase] = useState<Phase>("loading");
   const [hint, setHint] = useState<Recognition["hint"]>("searching");
@@ -59,7 +70,7 @@ export function useScanner(): ScannerState {
     window.clearTimeout(timerRef.current);
   }, []);
 
-  const draw = useCallback((width: number, height: number, quad: Point[] | null) => {
+  const draw = useCallback((width: number, height: number, cards: CardHit[], primary: Point[] | null) => {
     const canvas = overlayRef.current;
     if (!canvas) return;
     canvas.width = width;
@@ -67,16 +78,36 @@ export function useScanner(): ScannerState {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
-    if (!quad || quad.length !== 4) return;
-    ctx.lineWidth = Math.max(3, width / 140);
-    ctx.strokeStyle = "#f4efe4";
-    ctx.shadowColor = "rgba(0,0,0,0.45)";
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    ctx.moveTo(quad[0].x, quad[0].y);
-    for (const point of quad.slice(1)) ctx.lineTo(point.x, point.y);
-    ctx.closePath();
-    ctx.stroke();
+    const hits = multiRef.current ? cards.filter((card) => card.quad && card.quad.length === 4) : [];
+    const quads = hits.length ? hits : primary && primary.length === 4 ? [{ quad: primary, rank: null as CardHit["rank"] | null, suit: null as CardHit["suit"] | null }] : [];
+    for (const hit of quads) {
+      const quad = hit.quad;
+      if (!quad) continue;
+      const locked = hit.rank != null && hit.suit != null && lockedKeysRef.current.has(`${hit.rank}${hit.suit}`);
+      ctx.lineWidth = Math.max(3, width / 160);
+      ctx.strokeStyle = locked || !multiRef.current ? "#f4efe4" : "rgba(244,239,228,0.75)";
+      ctx.setLineDash(locked || !multiRef.current ? [] : [7, 6]);
+      ctx.shadowColor = "rgba(0,0,0,0.45)";
+      ctx.shadowBlur = 6;
+      ctx.beginPath();
+      ctx.moveTo(quad[0]!.x, quad[0]!.y);
+      for (const point of quad.slice(1)) ctx.lineTo(point.x, point.y);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (hit.rank == null || hit.suit == null) continue;
+      const center = centroid(quad);
+      const label = `${hit.rank}${SUIT_SYMBOL[hit.suit]}`;
+      ctx.font = `700 ${Math.max(18, Math.round(width / 32))}px Georgia, serif`;
+      ctx.textBaseline = "middle";
+      const measure = ctx.measureText(label);
+      const pad = 6;
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "rgba(8,20,15,0.78)";
+      ctx.fillRect(center.x - measure.width / 2 - pad, center.y - 16, measure.width + pad * 2, 32);
+      ctx.fillStyle = isRedSuit(hit.suit) ? "#ff5d73" : "#f4efe4";
+      ctx.fillText(label, center.x - measure.width / 2, center.y);
+    }
   }, []);
 
   const applyResult = useCallback(
@@ -89,7 +120,10 @@ export function useScanner(): ScannerState {
         setCard(top);
         setHint(top ? "found" : result.hint);
         setExtras(result.cards.slice(1, 3));
-        draw(width, height, top?.quad ?? null);
+        draw(width, height, result.cards, top?.quad ?? null);
+        frameSizeRef.current = { w: width, h: height };
+        lastHitsRef.current = result.cards;
+        onFrameRef.current(toSights(result.cards, width, height), true);
         return;
       }
       if (!top) {
@@ -110,7 +144,10 @@ export function useScanner(): ScannerState {
       setCard(shown);
       setHint(shown ? "found" : result.hint);
       setExtras(shown ? result.cards.filter((hit) => hit.rank !== shown.rank || hit.suit !== shown.suit).slice(0, 2) : []);
-      draw(width, height, top?.quad ?? shown?.quad ?? null);
+      draw(width, height, result.cards, top?.quad ?? shown?.quad ?? null);
+      frameSizeRef.current = { w: width, h: height };
+      lastHitsRef.current = result.cards;
+      onFrameRef.current(toSights(result.cards, width, height), false);
     },
     [draw],
   );
@@ -119,7 +156,8 @@ export function useScanner(): ScannerState {
     (source: CanvasImageSource, sourceWidth: number, sourceHeight: number, settle: boolean) => {
       const engine = engineRef.current;
       if (!engine || sourceWidth < 20 || sourceHeight < 20) return;
-      const scale = Math.min(1, 840 / sourceWidth);
+      const maxWidth = multiRef.current ? 1280 : 840;
+      const scale = Math.min(1, maxWidth / sourceWidth);
       const width = Math.max(2, Math.round(sourceWidth * scale));
       const height = Math.max(2, Math.round(sourceHeight * scale));
       const canvas = document.createElement("canvas");
@@ -320,7 +358,43 @@ export function useScanner(): ScannerState {
     openFile,
     openSample: (url) => void openSample(url),
     resumeCamera: () => void startCamera(),
+    setMulti: (on: boolean) => {
+      multiRef.current = on;
+    },
+    setLockedKeys: (keys: Set<string>) => {
+      lockedKeysRef.current = keys;
+    },
+    registerFrame: (fn: (sights: { rank: CardHit["rank"]; suit: CardHit["suit"]; x: number; y: number; confidence: number }[], lockNow: boolean) => void) => {
+      onFrameRef.current = fn;
+    },
+    pickAt: (clientX: number, clientY: number) => {
+      const canvas = overlayRef.current;
+      const size = frameSizeRef.current;
+      if (!canvas || !size.w || !size.h) return null;
+      const rect = canvas.getBoundingClientRect();
+      const scale = Math.min(rect.width / size.w, rect.height / size.h);
+      const offsetX = (rect.width - size.w * scale) / 2;
+      const offsetY = (rect.height - size.h * scale) / 2;
+      const x = (clientX - rect.left - offsetX) / scale;
+      const y = (clientY - rect.top - offsetY) / scale;
+      if (x < 0 || y < 0 || x > size.w || y > size.h) return null;
+      const hits = [...lastHitsRef.current].reverse();
+      return hits.find((hit) => hit.quad && pointInPolygon({ x, y }, hit.quad)) ?? null;
+    },
   };
+}
+
+function toSights(cards: CardHit[], width: number, height: number) {
+  return cards.map((card) => {
+    const center = card.quad ? centroid(card.quad) : { x: width / 2, y: height / 2 };
+    return {
+      rank: card.rank,
+      suit: card.suit,
+      x: width ? center.x / width : 0.5,
+      y: height ? center.y / height : 0.5,
+      confidence: card.confidence,
+    };
+  });
 }
 
 function describe(
