@@ -8,7 +8,7 @@ The reading happens on the phone. The picture is not uploaded.
 
 ## Open it on your phone
 
-[https://contamination-dow-amy-photograph.trycloudflare.com](https://contamination-dow-amy-photograph.trycloudflare.com)
+[https://writing-phantom-clarity-punk.trycloudflare.com](https://writing-phantom-clarity-punk.trycloudflare.com)
 
 That address is public https, so an iPhone or Android browser is allowed to use the camera. It is not an App Store or Play Store install.
 
