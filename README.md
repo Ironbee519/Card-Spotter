@@ -8,7 +8,7 @@ The reading happens on the phone. The picture is not uploaded.
 
 ## Open it on your phone
 
-[https://writing-phantom-clarity-punk.trycloudflare.com](https://writing-phantom-clarity-punk.trycloudflare.com)
+[https://presents-successful-makeup-freedom.trycloudflare.com](https://presents-successful-makeup-freedom.trycloudflare.com)
 
 That address is public https, so an iPhone or Android browser is allowed to use the camera. It is not an App Store or Play Store install.
 
@@ -69,7 +69,8 @@ It would rather say nothing than name the wrong card.
 - Dim light is usually all right; a couple of cards in the dim test were left unnamed.
 - Decks with no corner index, very unusual lettering, or only pips will not read reliably. Four-color decks (green diamonds, blue clubs) may still work when the suit shape is clear, but they were not the main test.
 - Card backs are ignored.
-- On Combos, cards that overlap, or that sit on a very light table, are often left blank. In the overlap test, 5 of 7 cards were left unnamed and none were named wrong.
+- On Combos, cards that overlap, or that sit on a very light table, are often left blank. In the overlap test, 5 of 7 cards were left blank and none were named wrong.
+- Filming a screen is harder than a screenshot. Face-down card backs are ignored. A blurry on-screen card is left blank rather than named wrong.
 - A card is filled in only after the same rank and suit is read three times in a row. One shaky frame is dropped.
 
 ## What was checked

@@ -1,7 +1,7 @@
 import cvModule from "@techstark/opencv-js";
-import { centroid, orderCardCorners, polygonArea } from "./geometry.ts";
+import { centroid, orderCardCorners, pointInPolygon, polygonArea } from "./geometry.ts";
 import { isRank, isSuit, LIMITS, scoreRank, scoreSuit, type Library } from "./library.ts";
-import { segmentAttempts, type CornerParts } from "./segment.ts";
+import { cropImage, indexPairs, segmentAttempts, type CornerParts } from "./segment.ts";
 import type { CardHit, ImageRGBA, Point, Rank, Recognition, Suit } from "./types.ts";
 
 const CARD_W = 420;
@@ -40,36 +40,69 @@ export async function loadOpenCv(): Promise<any> {
 
 export function recognizeImage(cv: any, lib: Library, image: ImageRGBA, options: RecognizeOptions = {}): Recognition & { debug?: DebugInfo } {
   const hits: CardHit[] = [];
-  let sawQuadrilateral = false;
+  let sawFace = false;
   let best: ScoredRead | undefined;
   let warp: ImageRGBA | undefined;
   let quadsConsidered = 0;
   let quadsKept = 0;
 
-  const quads = findCardQuads(cv, image);
-  if (quads.length) sawQuadrilateral = true;
-
-  for (const quad of quads) {
+  const found = findCardQuads(cv, image);
+  const whole = readCardFace(lib, image);
+  const heldClose = Boolean(whole?.accepted && whole.confidence >= 0.78 && whole.rankMargin >= 0.18);
+  for (const quad of found.quads) {
     const straightened = warpCard(cv, image, quad);
     if (!straightened || !looksLikeCardFace(straightened)) continue;
     quadsConsidered++;
     // A loose quadrilateral around a tilted card still contains the table.
     // The real card edge is as white as the paper inside it.
     if (!borderMatchesPaper(straightened) || !cornersArePaper(straightened)) continue;
+    // A face-down back can have a pale rim and a patterned middle. Leave it alone.
+    if (centerLight(straightened) < 0.12) continue;
     quadsKept++;
+    sawFace = true;
     if (options.debug && !warp) warp = straightened;
-    const read = readCardFace(lib, straightened);
+    const read = chooseRead(lib, image, quad, straightened);
     if (read && (!best || read.confidence > best.confidence)) best = read;
-    if (read?.accepted) {
+    const quadArea = polygonArea(quad) / (image.width * image.height);
+    if (read?.accepted && (quadArea > 0.08 || read.confidence >= 0.7)) {
       hits.push({ rank: read.rank, suit: read.suit, confidence: read.confidence, quad });
+    }
+  }
+
+  // Overlapped on-screen cards are not a clean quadrilateral. Scan bands only
+  // when the frame already holds several small cards, so a close-up physical
+  // card is not re-read off its pips.
+  const frame = image.width * image.height;
+  const areas = found.quads.map((quad) => polygonArea(quad));
+  const readCloseUp = hits.some((hit) => hit.quad && polygonArea(hit.quad) > frame * 0.12);
+  const smallQuads = areas.filter((area) => area > frame * 0.002 && area < frame * 0.05).length;
+  if (readCloseUp || heldClose) {
+    for (let i = hits.length - 1; i >= 0; i--) {
+      const quad = hits[i]?.quad;
+      if (quad && polygonArea(quad) < frame * 0.05) hits.splice(i, 1);
+    }
+  }
+  if (!heldClose && !readCloseUp && smallQuads >= 3) {
+    const bandH = Math.round(image.height * 0.46);
+    const step = Math.round(image.height * 0.3);
+    for (let y = 0; y < image.height - 30; y += Math.max(40, step)) {
+      const region = { x: 0, y, w: image.width, h: Math.min(bandH, image.height - y) };
+      for (const extra of readNativeAll(lib, image, region)) {
+        if (hits.some((hit) => hit.quad && pointInPolygon(extra.at, hit.quad) && hit.rank === extra.read.rank && hit.suit === extra.read.suit)) continue;
+        if (!best || extra.read.confidence > best.confidence) best = extra.read;
+        hits.push({ rank: extra.read.rank, suit: extra.read.suit, confidence: extra.read.confidence, quad: extra.quad });
+      }
     }
   }
 
   // No usable quad (the card may fill the frame). Read the corners straight on.
   // Face cards are busy in the middle, so a white center is not required when
   // nothing else was accepted.
-  if (!hits.length) {
-    const read = readCardFace(lib, image);
+  if (heldClose && whole) {
+    hits.length = 0;
+    hits.push({ rank: whole.rank, suit: whole.suit, confidence: whole.confidence, quad: null });
+  } else if (!hits.length) {
+    const read = whole;
     if (read && (!best || read.confidence > best.confidence)) best = read;
     const stock = centerIsCardStock(image) || lightFraction(image, 0, 0, image.width, image.height) > 0.4;
     const minConfidence = stock ? LIMITS.rankMin : LIMITS.rankMin + 0.1;
@@ -82,30 +115,106 @@ export function recognizeImage(cv: any, lib: Library, image: ImageRGBA, options:
   let hint: Recognition["hint"] = "searching";
   if (cards.length) hint = "found";
   else if (best && (best.rankScore >= LIMITS.rankMin * 0.86 || best.suitScore >= LIMITS.suitMin * 0.86)) hint = "uncertain";
-  else if (sawQuadrilateral) hint = "unreadable";
+  else if (sawFace) hint = "unreadable";
 
-  const result: Recognition & { debug?: DebugInfo } = { cards, sawQuadrilateral, hint };
+  const result: Recognition & { debug?: DebugInfo } = { cards, sawQuadrilateral: sawFace, hint };
   if (options.debug) result.debug = { best, warp, quadsConsidered, quadsKept };
   return result;
+}
+
+function chooseRead(lib: Library, image: ImageRGBA, quad: Point[], straightened: ImageRGBA): ScoredRead | null {
+  const box = boundsOf(quad, image);
+  const native = readNative(lib, image, box);
+  const corner = readCorner(lib, image, box);
+  const warped = readCardFace(lib, straightened);
+  const small = Math.min(box.w, box.h) < 170;
+  // Upscaling a tiny on-screen card turns a diamond into a spade-shaped blob.
+  // The index at its real size keeps the suit. A close-up physical card keeps
+  // the warped corner read, so a pip inside it is not named as another card.
+  if (small && native?.accepted) return native;
+  if (small && corner?.accepted && warped?.accepted && warped.confidence >= 0.7 && corner.rankMargin > warped.rankMargin + 0.12) return corner;
+  if (warped?.accepted && (!small || warped.confidence >= 0.7)) return warped;
+  if (small && corner?.accepted) return corner;
+  return small ? (native ?? corner ?? warped) : warped;
+}
+
+function readCorner(lib: Library, image: ImageRGBA, box: { x: number; y: number; w: number; h: number }): ScoredRead | null {
+  if (box.w < 20 || box.h < 28) return null;
+  const crop = cropImage(image, box.x, box.y, box.w, box.h);
+  let best: ScoredRead | null = null;
+  for (const parts of segmentAttempts(crop)) {
+    const read = scoreParts(lib, parts);
+    if (!read?.accepted) continue;
+    if (!best || read.rankMargin > best.rankMargin) best = read;
+  }
+  return best;
+}
+
+function readNative(lib: Library, image: ImageRGBA, box: { x: number; y: number; w: number; h: number }): ScoredRead | null {
+  const all = readNativeAll(lib, image, box);
+  let best: ScoredRead | null = null;
+  for (const item of all) {
+    if (!best || item.read.confidence > best.confidence) best = item.read;
+  }
+  return best;
+}
+
+function readNativeAll(
+  lib: Library,
+  image: ImageRGBA,
+  box: { x: number; y: number; w: number; h: number },
+): { read: ScoredRead; quad: Point[]; at: Point }[] {
+  if (box.w < 14 || box.h < 18) return [];
+  const crop = cropImage(image, box.x, box.y, box.w, box.h);
+  const found: { read: ScoredRead; quad: Point[]; at: Point }[] = [];
+  for (const pair of indexPairs(crop)) {
+    const read = scoreParts(lib, pair);
+    if (!read || read.confidence < 0.72 || read.rankMargin < LIMITS.rankMargin) continue;
+    if (read.rankScore < 0.72 && read.rankMargin < 0.06) continue;
+    if (pair.color !== "unknown" && !inkAgrees(read.suit, pair.color) && read.suitMargin < 0.08) continue;
+    const colorAgrees = inkAgrees(read.suit, pair.color);
+    const runnerClashes = pair.color !== "unknown" && read.suitSecond != null && !inkAgrees(read.suitSecond, pair.color);
+    const accepted =
+      read.accepted ||
+      (colorAgrees &&
+        runnerClashes &&
+        read.rankScore >= LIMITS.rankMin &&
+        read.suitScore >= 0.75 &&
+        read.suitMargin >= 0.004);
+    if (!accepted) continue;
+    const quad = boxQuad(box.x + pair.x - 2, box.y + pair.y - 2, pair.w + 4, pair.h + 4);
+    found.push({ read: { ...read, accepted: true }, quad, at: centroid(quad) });
+  }
+  return found;
+}
+
+function boundsOf(quad: Point[], image: ImageRGBA): { x: number; y: number; w: number; h: number } {
+  const xs = quad.map((p) => p.x);
+  const ys = quad.map((p) => p.y);
+  const x = Math.max(0, Math.floor(Math.min(...xs)));
+  const y = Math.max(0, Math.floor(Math.min(...ys)));
+  const x1 = Math.min(image.width, Math.ceil(Math.max(...xs)));
+  const y1 = Math.min(image.height, Math.ceil(Math.max(...ys)));
+  return { x, y, w: Math.max(1, x1 - x), h: Math.max(1, y1 - y) };
 }
 
 function readCardFace(lib: Library, image: ImageRGBA): ScoredRead | null {
   const attempts = segmentAttempts(image)
     .map((parts) => ({ parts, read: scoreParts(lib, parts) }))
     .filter((attempt): attempt is { parts: CornerParts; read: ScoredRead } => attempt.read !== null);
-  if (!attempts.length) return null;
   attempts.sort((a, b) => b.read.confidence - a.read.confidence);
-  const best = attempts[0].read;
+  const corner = attempts[0]?.read ?? null;
+  const guarded = corner && narrowTen(corner, attempts) ? { ...corner, accepted: false } : corner;
+  return guarded;
+}
+
+function narrowTen(best: ScoredRead, attempts: { parts: CornerParts; read: ScoredRead }[]): boolean {
   // A blurry "10" sometimes loses its "1", and the remaining "0" matches 6, 8, or 9.
   // If another view of the same corner is clearly wider, don't trust the narrow digit.
-  if (best.rank === "6" || best.rank === "8" || best.rank === "9") {
-    const narrow = aspect(attempts[0].parts.rank);
-    const widest = Math.max(...attempts.map((attempt) => aspect(attempt.parts.rank)));
-    if (widest > narrow * 1.22) {
-      return { ...best, accepted: false };
-    }
-  }
-  return best;
+  if (best.rank !== "6" && best.rank !== "8" && best.rank !== "9") return false;
+  const narrow = aspect(attempts[0].parts.rank);
+  const widest = Math.max(...attempts.map((attempt) => aspect(attempt.parts.rank)));
+  return widest > narrow * 1.22;
 }
 
 function aspect(glyph: { w: number; h: number }): number {
@@ -138,11 +247,19 @@ function scoreParts(lib: Library, parts: CornerParts): ScoredRead | null {
   };
 }
 
+function inkAgrees(suit: string, color: string): boolean {
+  if (color === "red") return suit === "hearts" || suit === "diamonds";
+  if (color === "black") return suit === "spades" || suit === "clubs";
+  if (color === "blue") return suit === "diamonds";
+  if (color === "green") return suit === "clubs";
+  return false;
+}
+
 function applyColor(
   suit: ReturnType<typeof scoreSuit>,
   color: CornerParts["color"],
 ): { label: Suit; score: number; margin: number; secondLabel: string | null } {
-  if (color === "unknown" || !isSuit(suit.label)) return suit;
+  if (color === "unknown" || color === "green" || color === "blue" || !isSuit(suit.label)) return suit;
   const red = color === "red";
   const labelIsRed = suit.label === "hearts" || suit.label === "diamonds";
   if (red === labelIsRed) return suit;
@@ -168,7 +285,13 @@ function dedupeHits(hits: CardHit[]): CardHit[] {
         if (!other.quad || !hit.quad) return false;
         const a = centroid(other.quad);
         const b = centroid(hit.quad);
-        return Math.hypot(a.x - b.x, a.y - b.y) < imageSpan(other.quad) * 0.35;
+        const span = Math.min(imageSpan(other.quad), imageSpan(hit.quad));
+        const dx = Math.abs(a.x - b.x);
+        const dy = Math.abs(a.y - b.y);
+        // The same rank in two suits is one card read twice. Keep the stronger suit.
+        if (other.rank === hit.rank) return dx < span * 0.9 && dy < span * 1.4;
+        // A corner index and the big centre pip of the same card sit on top of each other.
+        return dx < span * 0.5 && dy < span * 1.35;
       }
       if (!other.quad || !hit.quad) return true;
       const a = centroid(other.quad);
@@ -212,13 +335,31 @@ function lightFraction(img: ImageRGBA, x0: number, y0: number, w: number, h: num
   return n ? light / n : 0;
 }
 
-function findCardQuads(cv: any, image: ImageRGBA): Point[][] {
+function centerLight(img: ImageRGBA): number {
+  const x = Math.round(img.width * 0.28);
+  const y = Math.round(img.height * 0.28);
+  return lightFraction(img, x, y, Math.round(img.width * 0.44), Math.round(img.height * 0.44));
+}
+
+function boxQuad(x: number, y: number, w: number, h: number): Point[] {
+  return [
+    { x, y },
+    { x: x + w, y },
+    { x: x + w, y: y + h },
+    { x, y: y + h },
+  ];
+}
+
+type PartialRegion = { x: number; y: number; w: number; h: number };
+
+function findCardQuads(cv: any, image: ImageRGBA): { quads: Point[][]; partials: PartialRegion[] } {
   const mats: any[] = [];
   const track = <T>(mat: T): T => {
     mats.push(mat);
     return mat;
   };
   const quads: Point[][] = [];
+  const partials: PartialRegion[] = [];
   try {
     const src = track(cv.matFromArray(image.height, image.width, cv.CV_8UC4, image.data));
     const gray = track(new cv.Mat());
@@ -252,7 +393,7 @@ function findCardQuads(cv: any, image: ImageRGBA): Point[][] {
       for (let i = 0; i < contours.size(); i++) {
         const contour = contours.get(i);
         const area = cv.contourArea(contour);
-        if (area < frameArea * 0.015 || area > frameArea * 0.97) {
+        if (area < frameArea * 0.0016 || area > frameArea * 0.97) {
           contour.delete();
           continue;
         }
@@ -265,7 +406,7 @@ function findCardQuads(cv: any, image: ImageRGBA): Point[][] {
           if (fourCorners) {
             const pts = pointsOf(approx);
             const ordered = pts && orderCardCorners(pts);
-            if (ordered && polygonArea(ordered) > frameArea * 0.012) {
+            if (ordered && polygonArea(ordered) > frameArea * 0.0014) {
               quads.push(ordered);
               foundQuad = true;
             }
@@ -276,6 +417,7 @@ function findCardQuads(cv: any, image: ImageRGBA): Point[][] {
         contour.delete();
       }
     }
+    collectWhiteCards(cv, src, image.width * image.height, quads, partials, track);
   } finally {
     for (let i = mats.length - 1; i >= 0; i--) {
       try {
@@ -285,7 +427,100 @@ function findCardQuads(cv: any, image: ImageRGBA): Point[][] {
       }
     }
   }
-  return dedupeQuads(quads);
+  return { quads: dedupeQuads(quads), partials: trimPartials(partials, quads) };
+}
+
+function collectWhiteCards(
+  cv: any,
+  src: any,
+  frameArea: number,
+  quads: Point[][],
+  partials: PartialRegion[],
+  track: <T>(mat: T) => T,
+) {
+  const channels = track(new cv.MatVector());
+  cv.split(src, channels);
+  const red = channels.get(0);
+  const green = channels.get(1);
+  const blue = channels.get(2);
+  track(red);
+  track(green);
+  track(blue);
+  const minRG = track(new cv.Mat());
+  cv.min(red, green, minRG);
+  const minRGB = track(new cv.Mat());
+  cv.min(minRG, blue, minRGB);
+  const maxRG = track(new cv.Mat());
+  cv.max(red, green, maxRG);
+  const maxRGB = track(new cv.Mat());
+  cv.max(maxRG, blue, maxRGB);
+  const chroma = track(new cv.Mat());
+  cv.subtract(maxRGB, minRGB, chroma);
+  const bright = track(new cv.Mat());
+  cv.threshold(minRGB, bright, 176, 255, cv.THRESH_BINARY);
+  const dull = track(new cv.Mat());
+  cv.threshold(chroma, dull, 58, 255, cv.THRESH_BINARY_INV);
+  const white = track(new cv.Mat());
+  cv.bitwise_and(bright, dull, white);
+  const kernel = track(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(5, 5)));
+  cv.morphologyEx(white, white, cv.MORPH_CLOSE, kernel);
+  const contours = track(new cv.MatVector());
+  const hierarchy = track(new cv.Mat());
+  cv.findContours(white, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+  for (let i = 0; i < contours.size(); i++) {
+    const contour = contours.get(i);
+    const area = cv.contourArea(contour);
+    if (area < frameArea * 0.0008 || area > frameArea * 0.22) {
+      contour.delete();
+      continue;
+    }
+    const rect = cv.minAreaRect(contour);
+    const quad = rect ? quadFromMinArea(rect) : null;
+    if (quad && polygonArea(quad) > frameArea * 0.0014) quads.push(quad);
+    else {
+      const bounds = cv.boundingRect(contour);
+      if (bounds && bounds.width >= 16 && bounds.height >= 20 && bounds.width < bounds.height * 2.8) {
+        partials.push({ x: bounds.x, y: bounds.y, w: bounds.width, h: bounds.height });
+      }
+    }
+    contour.delete();
+  }
+}
+
+function quadFromMinArea(rect: { center: { x: number; y: number }; size: { width: number; height: number }; angle: number }): Point[] | null {
+  const short = Math.min(rect.size.width, rect.size.height);
+  const long = Math.max(rect.size.width, rect.size.height);
+  if (short < 16 || long < 24) return null;
+  const aspect = short / long;
+  if (aspect < 0.46 || aspect > 0.9) return null;
+  const ang = (rect.angle * Math.PI) / 180;
+  const cos = Math.cos(ang);
+  const sin = Math.sin(ang);
+  const hw = rect.size.width / 2;
+  const hh = rect.size.height / 2;
+  const pts = [
+    [-hw, -hh],
+    [hw, -hh],
+    [hw, hh],
+    [-hw, hh],
+  ].map(([x, y]) => ({
+    x: rect.center.x + x * cos - y * sin,
+    y: rect.center.y + x * sin + y * cos,
+  }));
+  return orderCardCorners(pts);
+}
+
+function trimPartials(partials: PartialRegion[], quads: Point[][]): PartialRegion[] {
+  const ranked = [...partials].sort((a, b) => b.w * b.h - a.w * a.h);
+  const kept: PartialRegion[] = [];
+  for (const region of ranked) {
+    const center = { x: region.x + region.w / 2, y: region.y + region.h / 2 };
+    if (quads.some((quad) => pointInPolygon(center, quad))) continue;
+    const dup = kept.some((other) => Math.hypot(other.x - region.x, other.y - region.y) < 24);
+    if (!dup) kept.push(region);
+    if (kept.length >= 6) break;
+  }
+  return kept;
 }
 
 function pointsOf(approx: any): Point[] | null {
@@ -314,7 +549,7 @@ function dedupeQuads(quads: Point[][]): Point[][] {
       return distance < size * 0.2 && areaRatio > 0.82;
     });
     if (!duplicate) kept.push(quad);
-    if (kept.length >= 10) break;
+    if (kept.length >= 14) break;
   }
   return kept.map((item) => item.quad);
 }

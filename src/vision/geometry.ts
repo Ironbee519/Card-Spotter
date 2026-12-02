@@ -67,7 +67,7 @@ export function orderCardCorners(pts: Point[]): [Point, Point, Point, Point] | n
   const ordered = [0, 1, 2, 3].map((i) => cyclic[(start + i) % 4]) as [Point, Point, Point, Point];
   const width = dist(ordered[0], ordered[1]);
   const height = dist(ordered[1], ordered[2]);
-  if (width < 28 || height < 40) return null;
+  if (width < 16 || height < 24) return null;
   const aspect = width / height;
   if (aspect < 0.42 || aspect > 0.98) return null;
   for (let i = 0; i < 4; i++) {

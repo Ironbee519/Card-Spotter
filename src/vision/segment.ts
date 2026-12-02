@@ -1,12 +1,14 @@
 import type { Glyph, ImageRGBA } from "./types.ts";
 
-export type InkColor = "red" | "black" | "unknown";
+export type InkColor = "red" | "black" | "green" | "blue" | "unknown";
 
 export type CornerParts = {
   rank: Glyph;
   suit: Glyph;
   color: InkColor;
 };
+
+export type IndexPair = CornerParts & { x: number; y: number; w: number; h: number };
 
 type Roi = { x0: number; y0: number; x1: number; y1: number };
 
@@ -38,28 +40,66 @@ function segmentRoi(img: ImageRGBA, roi: Roi, flip: boolean): CornerParts | null
   return segmentCrop(crop);
 }
 
-function segmentCrop(img: ImageRGBA): CornerParts | null {
-  const { width: w, height: h } = img;
-  if (w < 12 || h < 16) return null;
-  const gray = new Uint8Array(w * h);
-  const redInk = new Uint8Array(w * h);
-  const src = img.data;
-  for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
-    const r = src[p];
-    const g = src[p + 1];
-    const b = src[p + 2];
-    gray[i] = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
-    if (r > 85 && r > g + 32 && r > b + 32) redInk[i] = 1;
+/** Rank-above-suit pairs anywhere in the crop. Skips a giant centre rank. */
+export function indexPairs(img: ImageRGBA): IndexPair[] {
+  const prepared = prepareInk(img, false);
+  if (!prepared) return [];
+  const { bin, w, h } = prepared;
+  const comps = components(bin, w, h).filter((c) => c.area >= 8 && c.h >= 4 && c.w >= 2 && !isFrame(c, w, h));
+  const sorted = [...comps].sort((a, b) => a.y - b.y || a.x - b.x);
+  const hits: IndexPair[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const upper = sorted[i];
+    if (!upper || upper.h > h * 0.36) continue;
+    let match: Comp | null = null;
+    let bestGap = Infinity;
+    for (let j = i + 1; j < sorted.length; j++) {
+      const lower = sorted[j];
+      if (!lower) continue;
+      if (lower.y > upper.y + upper.h * 2.2) break;
+      const gap = lower.y - (upper.y + upper.h);
+      if (gap > upper.h * 1.05 || gap < -upper.h * 0.35) continue;
+      const dx = Math.abs(upper.x + upper.w / 2 - (lower.x + lower.w / 2));
+      if (dx > Math.max(upper.w, lower.w) * 0.9) continue;
+      if (lower.h > upper.h * 2.05 || upper.h > lower.h * 3.4) continue;
+      if (gap < bestGap) {
+        match = lower;
+        bestGap = gap;
+      }
+    }
+    if (!match || match.h > h * 0.36) continue;
+    const rank = bandGlyph([upper], w);
+    const suit = bandGlyph([match], w);
+    if (rank.w < 2 || rank.h < 4 || suit.w < 3 || suit.h < 3) continue;
+    const x0 = Math.min(upper.x, match.x);
+    const y0 = Math.min(upper.y, match.y);
+    const x1 = Math.max(upper.x + upper.w, match.x + match.w);
+    const y1 = Math.max(upper.y + upper.h, match.y + match.h);
+    hits.push({ rank, suit, color: suitColor(img, [match]), x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
   }
-  if (stdDev(gray) < 16) return null;
+  return hits;
+}
 
-  let bin = thresholdInk(gray, redInk);
-  bin = closeBinary(bin, w, h);
+export function segmentCenter(img: ImageRGBA): CornerParts | null {
+  const x = Math.round(img.width * 0.2);
+  const y = Math.round(img.height * 0.22);
+  const w = Math.round(img.width * 0.6);
+  const h = Math.round(img.height * 0.56);
+  if (w < 18 || h < 18) return null;
+  const parts = segmentCrop(cropImage(img, x, y, w, h), "any");
+  if (!parts || parts.rank.h < img.height * 0.07) return null;
+  return parts;
+}
+
+function segmentCrop(img: ImageRGBA, placement: "left" | "any" = "left"): CornerParts | null {
+  const prepared = prepareInk(img);
+  if (!prepared) return null;
+  const { bin, w, h } = prepared;
   const comps = components(bin, w, h).filter((c) => c.area >= 12 && !isFrame(c, w, h));
   if (!comps.length) return null;
   // The index sits on the left. A pip beside it can be much larger, so it must
   // not set the size cutoff that would throw away the narrow "1" in "10".
-  const left = comps.filter((c) => c.x + c.w / 2 <= w * 0.62);
+  const left = placement === "any" ? comps : comps.filter((c) => c.x + c.w / 2 <= w * 0.62);
   if (!left.length) return null;
   const maxArea = Math.max(...left.map((c) => c.area));
   const kept = left.filter((c) => c.area >= maxArea * 0.1);
@@ -82,6 +122,30 @@ function segmentCrop(img: ImageRGBA): CornerParts | null {
   return { rank, suit, color: suitColor(img, suitBand) };
 }
 
+function prepareInk(img: ImageRGBA, close = true): { bin: Uint8Array; w: number; h: number } | null {
+  const { width: w, height: h } = img;
+  if (w < 12 || h < 16) return null;
+  const gray = new Uint8Array(w * h);
+  const colorInk = new Uint8Array(w * h);
+  const src = img.data;
+  for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
+    const r = src[p];
+    const g = src[p + 1];
+    const b = src[p + 2];
+    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    gray[i] = Math.round(luma);
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const sat = max === 0 ? 0 : (max - min) / max;
+    const red = r > 85 && r > g + 28 && r > b + 28;
+    // Blue diamonds and green clubs stay bright in luma on a screen, but they are saturated.
+    if (red || (sat > 0.45 && luma < 180 && max > 90 && luma < max * 0.82)) colorInk[i] = 1;
+  }
+  if (stdDev(gray) < 16) return null;
+  const bin = thresholdInk(gray, colorInk);
+  return { bin: close ? closeBinary(bin, w, h) : bin, w, h };
+}
+
 function thresholdInk(gray: Uint8Array, redInk: Uint8Array): Uint8Array {
   const otsu = otsuThreshold(gray);
   const bin = new Uint8Array(gray.length);
@@ -102,6 +166,8 @@ function thresholdInk(gray: Uint8Array, redInk: Uint8Array): Uint8Array {
 function suitColor(img: ImageRGBA, band: Comp[]): InkColor {
   let red = 0;
   let black = 0;
+  let green = 0;
+  let blue = 0;
   let seen = 0;
   for (const c of band) {
     for (const p of c.pixels) {
@@ -113,14 +179,22 @@ function suitColor(img: ImageRGBA, band: Comp[]): InkColor {
       const min = Math.min(r, g, b);
       const sat = max === 0 ? 0 : (max - min) / max;
       seen++;
-      if (r > 80 && r > g + 28 && r > b + 28 && sat > 0.28) red++;
+      if (r > 80 && r > g + 25 && r > b + 25 && sat > 0.28) red++;
+      else if (b > r + 25 && b > g + 12 && sat > 0.28) blue++;
+      else if (g > r + 18 && g > b + 8 && sat > 0.22) green++;
       else if (sat < 0.32 && max < 140) black++;
     }
   }
   if (seen < 8) return "unknown";
-  if (red / seen > 0.38 && red > black) return "red";
-  if (black / seen > 0.38 && black > red * 1.4) return "black";
-  return "unknown";
+  const ranked = [
+    ["red", red],
+    ["blue", blue],
+    ["green", green],
+    ["black", black],
+  ].sort((a, b) => Number(b[1]) - Number(a[1]));
+  const top = ranked[0];
+  if (!top || Number(top[1]) / seen < 0.38) return "unknown";
+  return top[0] as InkColor;
 }
 
 type Comp = {
@@ -228,6 +302,7 @@ function bandGlyph(band: Comp[], imageW: number): Glyph {
 }
 
 function isFrame(c: Comp, w: number, h: number): boolean {
+  if (c.w > w * 0.72 && c.h > h * 0.72) return true;
   const touches = c.x <= 1 || c.y <= 1 || c.x + c.w >= w - 1 || c.y + c.h >= h - 1;
   if (!touches) return false;
   const fill = c.area / (c.w * c.h);
@@ -317,7 +392,7 @@ function closeBinary(bin: Uint8Array, w: number, h: number): Uint8Array {
   return out;
 }
 
-function cropImage(img: ImageRGBA, x: number, y: number, w: number, h: number): ImageRGBA {
+export function cropImage(img: ImageRGBA, x: number, y: number, w: number, h: number): ImageRGBA {
   const data = new Uint8Array(w * h * 4);
   for (let row = 0; row < h; row++) {
     const src = ((y + row) * img.width + x) * 4;

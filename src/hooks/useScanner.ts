@@ -29,7 +29,7 @@ export type ScannerState = {
   pickAt: (clientX: number, clientY: number) => CardHit | null;
 };
 
-const SEARCHING = "Show one face-up card. Keep the whole card in view, with a corner index visible.";
+const SEARCHING = "Show the cards face up. A whole table is fine. Face-down cards are ignored.";
 const UNREADABLE = "There’s a card-shaped thing in frame, but the corner index isn’t clear.";
 const UNCERTAIN = "Not sure yet. Hold the card steady, and tip it so the glare leaves the corner.";
 const BLOCKED = "The camera is blocked. Allow camera access for this page in the browser settings, then try again.";
@@ -78,7 +78,7 @@ export function useScanner(): ScannerState {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
-    const hits = multiRef.current ? cards.filter((card) => card.quad && card.quad.length === 4) : [];
+    const hits = cards.filter((card) => card.quad && card.quad.length === 4);
     const quads = hits.length ? hits : primary && primary.length === 4 ? [{ quad: primary, rank: null as CardHit["rank"] | null, suit: null as CardHit["suit"] | null }] : [];
     for (const hit of quads) {
       const quad = hit.quad;
@@ -119,7 +119,7 @@ export function useScanner(): ScannerState {
         stable.misses = top ? 0 : 3;
         setCard(top);
         setHint(top ? "found" : result.hint);
-        setExtras(result.cards.slice(1, 3));
+        setExtras(result.cards.slice(1));
         draw(width, height, result.cards, top?.quad ?? null);
         frameSizeRef.current = { w: width, h: height };
         lastHitsRef.current = result.cards;
@@ -143,7 +143,7 @@ export function useScanner(): ScannerState {
       const shown = stable.card;
       setCard(shown);
       setHint(shown ? "found" : result.hint);
-      setExtras(shown ? result.cards.filter((hit) => hit.rank !== shown.rank || hit.suit !== shown.suit).slice(0, 2) : []);
+      setExtras(result.cards.filter((hit) => !shown || hit.rank !== shown.rank || hit.suit !== shown.suit));
       draw(width, height, result.cards, top?.quad ?? shown?.quad ?? null);
       frameSizeRef.current = { w: width, h: height };
       lastHitsRef.current = result.cards;
@@ -156,8 +156,7 @@ export function useScanner(): ScannerState {
     (source: CanvasImageSource, sourceWidth: number, sourceHeight: number, settle: boolean) => {
       const engine = engineRef.current;
       if (!engine || sourceWidth < 20 || sourceHeight < 20) return;
-      const maxWidth = multiRef.current ? 1280 : 840;
-      const scale = Math.min(1, maxWidth / sourceWidth);
+      const scale = Math.min(1, (settle ? 1280 : 1600) / sourceWidth);
       const width = Math.max(2, Math.round(sourceWidth * scale));
       const height = Math.max(2, Math.round(sourceHeight * scale));
       const canvas = document.createElement("canvas");

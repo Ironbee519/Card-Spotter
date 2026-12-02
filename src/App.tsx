@@ -90,10 +90,17 @@ export default function App() {
             </div>
           ) : null}
           <div>
-            <h2 className="name">{scanner.card ? cardName(scanner.card.rank, scanner.card.suit) : headline(scanner.phase, scanner.hint)}</h2>
-            {scanner.note ? <p className="sub">{scanner.note}</p> : null}
-            {scanner.extras.length > 0 ? (
-              <p className="sub">Also in view: {scanner.extras.map((hit) => cardName(hit.rank, hit.suit)).join(", ")}.</p>
+            <h2 className="name">
+              {scanner.card && scanner.extras.length > 0
+                ? `${scanner.extras.length + 1} cards`
+                : scanner.card
+                  ? cardName(scanner.card.rank, scanner.card.suit)
+                  : headline(scanner.phase, scanner.hint)}
+            </h2>
+            {scanner.card && scanner.extras.length > 0 ? (
+              <p className="sub">{[scanner.card, ...scanner.extras].map((hit) => cardName(hit.rank, hit.suit)).join(", ")}.</p>
+            ) : scanner.note ? (
+              <p className="sub">{scanner.note}</p>
             ) : null}
           </div>
         </div>

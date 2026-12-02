@@ -11,7 +11,8 @@
     "test:vision": "tsx scripts/test-recognize.ts",
     "test:combos": "tsx scripts/test-combos.ts",
     "test:scan": "tsx scripts/test-scan.ts",
-    "test:multicard": "tsx scripts/test-multicard.ts"
+    "test:multicard": "tsx scripts/test-multicard.ts",
+    "test:online": "python3 scripts/make_online_table.py && tsx scripts/test-online.ts"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.5.0",

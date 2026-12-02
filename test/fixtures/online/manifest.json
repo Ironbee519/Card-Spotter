@@ -1,0 +1,56 @@
+{
+  "scenes": [
+    {
+      "file": "online-2color.png",
+      "cards": [
+        "JD",
+        "3H",
+        "6H",
+        "KS",
+        "2C",
+        "QD",
+        "9C"
+      ],
+      "kind": "screenshot"
+    },
+    {
+      "file": "online-2color-photo.png",
+      "cards": [
+        "JD",
+        "3H",
+        "6H",
+        "KS",
+        "2C",
+        "QD",
+        "9C"
+      ],
+      "kind": "camera"
+    },
+    {
+      "file": "online-4color.png",
+      "cards": [
+        "JD",
+        "3H",
+        "6H",
+        "KS",
+        "2C",
+        "QD",
+        "9C"
+      ],
+      "kind": "screenshot"
+    },
+    {
+      "file": "online-4color-photo.png",
+      "cards": [
+        "JD",
+        "3H",
+        "6H",
+        "KS",
+        "2C",
+        "QD",
+        "9C"
+      ],
+      "kind": "camera"
+    }
+  ]
+}
