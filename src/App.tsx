@@ -33,7 +33,7 @@ export default function App() {
           Combos
         </button>
       </nav>
-      <div className={tab === "spot" ? "stage" : "stage stage-scan"}>
+      <div className={`${tab === "spot" ? "stage" : "stage stage-scan"}${scanner.zoom > 1 ? " stage-zoom" : ""}`}>
         <video
           ref={scanner.videoRef}
           autoPlay
@@ -51,16 +51,27 @@ export default function App() {
             if (hit) tapRef.current(hit);
           }}
         />
-        {showGuide && tab === "spot" ? <div className="guide" aria-hidden="true" /> : null}
+        {showGuide && tab === "spot" && scanner.zoom === 1 ? <div className="guide" aria-hidden="true" /> : null}
         <header className="topbar">
           <div>
             <h1>{tab === "combos" ? "Scanning the table" : "Card Spotter"}</h1>
-            <p>{tab === "combos" ? "Hold steady until the boxes turn solid" : "Rank and suit, on this phone"}</p>
+            <p>
+              {scanner.smallCards
+                ? "Cards are small in the picture. Tap 2×."
+                : tab === "combos"
+                  ? "Hold steady until the boxes turn solid"
+                  : "Rank and suit, on this phone"}
+            </p>
           </div>
           <div className="flex gap-2">
             {scanner.torchAvailable ? (
               <Button variant="ghost" size="icon" aria-label={scanner.torchOn ? "Turn light off" : "Turn light on"} onClick={scanner.toggleTorch}>
                 {scanner.torchOn ? <ZapOff /> : <Zap />}
+              </Button>
+            ) : null}
+            {scanner.phase === "live" || scanner.phase === "still" ? (
+              <Button variant="ghost" size="icon" aria-label={scanner.zoom > 1 ? "Zoom out" : "Zoom in"} onClick={scanner.toggleZoom}>
+                {scanner.zoom > 1 ? "1×" : "2×"}
               </Button>
             ) : null}
             {scanner.phase === "live" ? (

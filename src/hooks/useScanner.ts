@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { SUIT_SYMBOL, isRedSuit } from "../lib/names.ts";
-import { centroid, pointInPolygon } from "../vision/geometry.ts";
+import { centroid, pointInPolygon, polygonArea } from "../vision/geometry.ts";
 import { createEngine, type Engine } from "../vision/engine.ts";
 import type { CardHit, Point, Recognition } from "../vision/types.ts";
 
@@ -15,6 +15,8 @@ export type ScannerState = {
   torchOn: boolean;
   torchAvailable: boolean;
   stillUrl: string | null;
+  zoom: number;
+  smallCards: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
   overlayRef: RefObject<HTMLCanvasElement | null>;
   startCamera: () => void;
@@ -22,6 +24,7 @@ export type ScannerState = {
   toggleTorch: () => void;
   openFile: (file: File) => void;
   openSample: (url: string) => void;
+  toggleZoom: () => void;
   resumeCamera: () => void;
   setMulti: (on: boolean) => void;
   setLockedKeys: (keys: Set<string>) => void;
@@ -54,6 +57,7 @@ export function useScanner(): ScannerState {
   const onFrameRef = useRef<(sights: { rank: CardHit["rank"]; suit: CardHit["suit"]; x: number; y: number; confidence: number }[], lockNow: boolean) => void>(() => {});
   const frameSizeRef = useRef({ w: 0, h: 0 });
   const lastHitsRef = useRef<CardHit[]>([]);
+  const zoomRef = useRef(1);
 
   const [phase, setPhase] = useState<Phase>("loading");
   const [hint, setHint] = useState<Recognition["hint"]>("searching");
@@ -64,6 +68,8 @@ export function useScanner(): ScannerState {
   const [torchAvailable, setTorchAvailable] = useState(false);
   const [stillUrl, setStillUrl] = useState<string | null>(null);
   const [blockedMessage, setBlockedMessage] = useState(BLOCKED);
+  const [zoom, setZoom] = useState(1);
+  const [smallCards, setSmallCards] = useState(false);
 
   const stopLoop = useCallback(() => {
     runningRef.current = false;
@@ -123,6 +129,7 @@ export function useScanner(): ScannerState {
         draw(width, height, result.cards, top?.quad ?? null);
         frameSizeRef.current = { w: width, h: height };
         lastHitsRef.current = result.cards;
+        setSmallCards(cardsLookSmall(result.cards, width, height));
         onFrameRef.current(toSights(result.cards, width, height), true);
         return;
       }
@@ -147,6 +154,7 @@ export function useScanner(): ScannerState {
       draw(width, height, result.cards, top?.quad ?? shown?.quad ?? null);
       frameSizeRef.current = { w: width, h: height };
       lastHitsRef.current = result.cards;
+      setSmallCards(cardsLookSmall(result.cards, width, height));
       onFrameRef.current(toSights(result.cards, width, height), false);
     },
     [draw],
@@ -156,15 +164,20 @@ export function useScanner(): ScannerState {
     (source: CanvasImageSource, sourceWidth: number, sourceHeight: number, settle: boolean) => {
       const engine = engineRef.current;
       if (!engine || sourceWidth < 20 || sourceHeight < 20) return;
-      const scale = Math.min(1, (settle ? 1280 : 1600) / sourceWidth);
-      const width = Math.max(2, Math.round(sourceWidth * scale));
-      const height = Math.max(2, Math.round(sourceHeight * scale));
+      const zoom = zoomRef.current;
+      const cropW = sourceWidth / zoom;
+      const cropH = sourceHeight / zoom;
+      const cropX = (sourceWidth - cropW) / 2;
+      const cropY = (sourceHeight - cropH) / 2;
+      const scale = Math.min(1, (settle ? 1280 : 1600) / cropW);
+      const width = Math.max(2, Math.round(cropW * scale));
+      const height = Math.max(2, Math.round(cropH * scale));
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
       const context = canvas.getContext("2d", { willReadFrequently: true });
       if (!context) return;
-      context.drawImage(source, 0, 0, width, height);
+      context.drawImage(source, cropX, cropY, cropW, cropH, 0, 0, width, height);
       const pixels = context.getImageData(0, 0, width, height);
       const result = engine.recognize({ width, height, data: pixels.data });
       applyResult(result, width, height, settle);
@@ -208,6 +221,7 @@ export function useScanner(): ScannerState {
     }
     const facing = facingRef.current;
     const attempts: MediaStreamConstraints[] = [
+      { audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
       { audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } } },
       { audio: false, video: { facingMode: facing } },
       { audio: false, video: true },
@@ -349,6 +363,8 @@ export function useScanner(): ScannerState {
     torchOn,
     torchAvailable,
     stillUrl,
+    zoom,
+    smallCards,
     videoRef,
     overlayRef,
     startCamera: () => void startCamera(),
@@ -356,6 +372,16 @@ export function useScanner(): ScannerState {
     toggleTorch: () => void toggleTorch(),
     openFile,
     openSample: (url) => void openSample(url),
+    toggleZoom: () => {
+      const next = zoomRef.current === 1 ? 2 : 1;
+      zoomRef.current = next;
+      setZoom(next);
+      const url = stillUrlRef.current;
+      if (!url) return;
+      const image = new Image();
+      image.onload = () => recognizeCanvas(image, image.naturalWidth, image.naturalHeight, false);
+      image.src = url;
+    },
     resumeCamera: () => void startCamera(),
     setMulti: (on: boolean) => {
       multiRef.current = on;
@@ -381,6 +407,18 @@ export function useScanner(): ScannerState {
       return hits.find((hit) => hit.quad && pointInPolygon({ x, y }, hit.quad)) ?? null;
     },
   };
+}
+
+function cardsLookSmall(cards: CardHit[], width: number, height: number): boolean {
+  if (!cards.length || width < 2 || height < 2) return false;
+  const frame = width * height;
+  let largest = 0;
+  for (const card of cards) {
+    if (!card.quad) continue;
+    const area = polygonArea(card.quad);
+    if (area > largest) largest = area;
+  }
+  return largest > 0 && largest < frame * 0.02;
 }
 
 function toSights(cards: CardHit[], width: number, height: number) {

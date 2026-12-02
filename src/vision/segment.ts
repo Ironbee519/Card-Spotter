@@ -8,7 +8,7 @@ export type CornerParts = {
   color: InkColor;
 };
 
-export type IndexPair = CornerParts & { x: number; y: number; w: number; h: number };
+export type IndexPair = CornerParts & { x: number; y: number; w: number; h: number; light: boolean };
 
 type Roi = { x0: number; y0: number; x1: number; y1: number };
 
@@ -42,7 +42,11 @@ function segmentRoi(img: ImageRGBA, roi: Roi, flip: boolean): CornerParts | null
 
 /** Rank-above-suit pairs anywhere in the crop. Skips a giant centre rank. */
 export function indexPairs(img: ImageRGBA): IndexPair[] {
-  const prepared = prepareInk(img, false);
+  return [...pairsFromInk(img, false), ...pairsFromInk(img, true)];
+}
+
+function pairsFromInk(img: ImageRGBA, lightOnColor: boolean): IndexPair[] {
+  const prepared = lightOnColor ? prepareLightInk(img) : prepareInk(img, false);
   if (!prepared) return [];
   const { bin, w, h } = prepared;
   const comps = components(bin, w, h).filter((c) => c.area >= 8 && c.h >= 4 && c.w >= 2 && !isFrame(c, w, h));
@@ -75,7 +79,8 @@ export function indexPairs(img: ImageRGBA): IndexPair[] {
     const y0 = Math.min(upper.y, match.y);
     const x1 = Math.max(upper.x + upper.w, match.x + match.w);
     const y1 = Math.max(upper.y + upper.h, match.y + match.h);
-    hits.push({ rank, suit, color: suitColor(img, [match]), x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+    const color = lightOnColor ? faceColorAround(img, match) : suitColor(img, [match]);
+    hits.push({ rank, suit, color, x: x0, y: y0, w: x1 - x0, h: y1 - y0, light: lightOnColor });
   }
   return hits;
 }
@@ -120,6 +125,122 @@ function segmentCrop(img: ImageRGBA, placement: "left" | "any" = "left"): Corner
   const suit = bandGlyph(suitBand, w);
   if (rank.w < 2 || rank.h < 4 || suit.w < 3 || suit.h < 3) return null;
   return { rank, suit, color: suitColor(img, suitBand) };
+}
+
+/**
+ * White rank and suit pips painted on a red, green, blue, or black card face.
+ * A normal paper card is pale around its ink, so those pixels stay off.
+ */
+function prepareLightInk(img: ImageRGBA): { bin: Uint8Array; w: number; h: number } | null {
+  const { width: w, height: h } = img;
+  if (w < 12 || h < 16) return null;
+  const src = img.data;
+  const luma = new Float32Array(w * h);
+  const pale = new Uint8Array(w * h);
+  for (let i = 0, p = 0; i < luma.length; i++, p += 4) {
+    const r = src[p] ?? 0;
+    const g = src[p + 1] ?? 0;
+    const b = src[p + 2] ?? 0;
+    const y = 0.299 * r + 0.587 * g + 0.114 * b;
+    luma[i] = y;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const sat = max === 0 ? 0 : (max - min) / max;
+    if (y > 168 && sat < 0.32 && max > 176) pale[i] = 1;
+  }
+  // Probe far enough to leave a thick pip and touch the coloured face,
+  // whether the card is a small corner of a phone photo or a 1080p frame.
+  const rad = Math.max(4, Math.round(Math.min(w, h) * 0.012));
+  const touch = new Uint8Array(w * h);
+  const offsets = [rad, Math.max(3, Math.round(rad / 2))];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!pale[i]) continue;
+      let hit = false;
+      for (const dist of offsets) {
+        for (const [dx, dy] of [
+          [dist, 0],
+          [-dist, 0],
+          [0, dist],
+          [0, -dist],
+        ] as const) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const ni = ny * w + nx;
+          if (pale[ni]) continue;
+          const p = ni * 4;
+          const r = src[p] ?? 0;
+          const g = src[p + 1] ?? 0;
+          const b = src[p + 2] ?? 0;
+          const max = Math.max(r, g, b);
+          const min = Math.min(r, g, b);
+          const sat = max === 0 ? 0 : (max - min) / max;
+          if (luma[ni]! < luma[i]! - 36 || sat > 0.38) {
+            hit = true;
+            break;
+          }
+        }
+        if (hit) break;
+      }
+      if (hit) touch[i] = 1;
+    }
+  }
+  const bin = new Uint8Array(w * h);
+  let kept = 0;
+  for (const comp of components(pale, w, h)) {
+    if (comp.area < 8 || comp.area > w * h * 0.04) continue;
+    if (!comp.pixels.some((p) => touch[p])) continue;
+    for (const p of comp.pixels) bin[p] = 1;
+    kept += comp.area;
+  }
+  if (kept < 24) return null;
+  return { bin: closeBinary(bin, w, h), w, h };
+}
+
+/** Colour of the card face behind a white pip, not the pip itself. */
+function faceColorAround(img: ImageRGBA, glyph: Comp): InkColor {
+  const pad = 5;
+  const x0 = Math.max(0, glyph.x - pad);
+  const y0 = Math.max(0, glyph.y - pad);
+  const x1 = Math.min(img.width, glyph.x + glyph.w + pad);
+  const y1 = Math.min(img.height, glyph.y + glyph.h + pad);
+  let red = 0;
+  let black = 0;
+  let green = 0;
+  let blue = 0;
+  let seen = 0;
+  for (let y = y0; y < y1; y += 2) {
+    for (let x = x0; x < x1; x += 2) {
+      const inside = x >= glyph.x && x < glyph.x + glyph.w && y >= glyph.y && y < glyph.y + glyph.h;
+      if (inside) continue;
+      const p = (y * img.width + x) * 4;
+      const r = img.data[p] ?? 0;
+      const g = img.data[p + 1] ?? 0;
+      const b = img.data[p + 2] ?? 0;
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      const sat = max === 0 ? 0 : (max - min) / max;
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (luma > 185 && sat < 0.25) continue;
+      seen++;
+      if (r > 80 && r > g + 25 && r > b + 25 && sat > 0.28) red++;
+      else if (b > r + 25 && b > g + 12 && sat > 0.28) blue++;
+      else if (g > r + 18 && g > b + 8 && sat > 0.22) green++;
+      else if (sat < 0.38 && max < 150) black++;
+    }
+  }
+  if (seen < 6) return "unknown";
+  const ranked = [
+    ["red", red],
+    ["blue", blue],
+    ["green", green],
+    ["black", black],
+  ].sort((a, b) => Number(b[1]) - Number(a[1]));
+  const top = ranked[0];
+  if (!top || Number(top[1]) / seen < 0.38) return "unknown";
+  return top[0] as InkColor;
 }
 
 function prepareInk(img: ImageRGBA, close = true): { bin: Uint8Array; w: number; h: number } | null {

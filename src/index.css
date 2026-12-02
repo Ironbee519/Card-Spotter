@@ -62,6 +62,13 @@ input {
   object-fit: contain;
 }
 
+.stage-zoom video,
+.stage-zoom img,
+.stage-zoom canvas {
+  transform: scale(2);
+  transform-origin: center center;
+}
+
 .stage canvas {
   pointer-events: none;
 }

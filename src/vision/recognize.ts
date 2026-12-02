@@ -82,16 +82,31 @@ export function recognizeImage(cv: any, lib: Library, image: ImageRGBA, options:
       if (quad && polygonArea(quad) < frame * 0.05) hits.splice(i, 1);
     }
   }
-  if (!heldClose && !readCloseUp && smallQuads >= 3) {
+  // Coloured on-screen faces are not white paper, so a table of them often
+  // leaves no accepted quad. Only then, also accept white pips on red, green,
+  // or black. A frame that already has paper cards keeps the stricter read.
+  const colouredTable = hits.length === 0;
+  const keptBeforeScreen = hits.length;
+  const bestBeforeScreen = best;
+  if (!heldClose && !readCloseUp && (smallQuads >= 3 || colouredTable)) {
     const bandH = Math.round(image.height * 0.46);
     const step = Math.round(image.height * 0.3);
     for (let y = 0; y < image.height - 30; y += Math.max(40, step)) {
       const region = { x: 0, y, w: image.width, h: Math.min(bandH, image.height - y) };
-      for (const extra of readNativeAll(lib, image, region)) {
+      for (const extra of readNativeAll(lib, image, region, colouredTable)) {
         if (hits.some((hit) => hit.quad && pointInPolygon(extra.at, hit.quad) && hit.rank === extra.read.rank && hit.suit === extra.read.suit)) continue;
         if (!best || extra.read.confidence > best.confidence) best = extra.read;
         hits.push({ rank: extra.read.rank, suit: extra.read.suit, confidence: extra.read.confidence, quad: extra.quad });
       }
+    }
+  }
+  if (colouredTable) {
+    const added = new Set(hits.slice(keptBeforeScreen).map((hit) => `${hit.rank}${hit.suit}`));
+    // One blurry pip is not a table. Keep the white-on-colour reads only when
+    // several different cards agree, which is what a screen full of cards looks like.
+    if (added.size < 3) {
+      hits.length = keptBeforeScreen;
+      best = bestBeforeScreen;
     }
   }
 
@@ -151,7 +166,7 @@ function readCorner(lib: Library, image: ImageRGBA, box: { x: number; y: number;
 }
 
 function readNative(lib: Library, image: ImageRGBA, box: { x: number; y: number; w: number; h: number }): ScoredRead | null {
-  const all = readNativeAll(lib, image, box);
+  const all = readNativeAll(lib, image, box, false);
   let best: ScoredRead | null = null;
   for (const item of all) {
     if (!best || item.read.confidence > best.confidence) best = item.read;
@@ -163,25 +178,43 @@ function readNativeAll(
   lib: Library,
   image: ImageRGBA,
   box: { x: number; y: number; w: number; h: number },
+  relaxed: boolean,
 ): { read: ScoredRead; quad: Point[]; at: Point }[] {
   if (box.w < 14 || box.h < 18) return [];
   const crop = cropImage(image, box.x, box.y, box.w, box.h);
   const found: { read: ScoredRead; quad: Point[]; at: Point }[] = [];
   for (const pair of indexPairs(crop)) {
+    // White-on-colour pips are for an on-screen table. On paper they are the
+    // card stock, and a strict read would turn that stock into a wrong rank.
+    if (pair.light && !relaxed) continue;
     const read = scoreParts(lib, pair);
-    if (!read || read.confidence < 0.72 || read.rankMargin < LIMITS.rankMargin) continue;
-    if (read.rankScore < 0.72 && read.rankMargin < 0.06) continue;
-    if (pair.color !== "unknown" && !inkAgrees(read.suit, pair.color) && read.suitMargin < 0.08) continue;
+    if (!read) continue;
     const colorAgrees = inkAgrees(read.suit, pair.color);
     const runnerClashes = pair.color !== "unknown" && read.suitSecond != null && !inkAgrees(read.suitSecond, pair.color);
-    const accepted =
-      read.accepted ||
-      (colorAgrees &&
-        runnerClashes &&
-        read.rankScore >= LIMITS.rankMin &&
-        read.suitScore >= 0.75 &&
-        read.suitMargin >= 0.004);
-    if (!accepted) continue;
+    const strict =
+      read.confidence >= 0.72 &&
+      read.rankMargin >= LIMITS.rankMargin &&
+      !(read.rankScore < 0.72 && read.rankMargin < 0.06) &&
+      !(pair.color !== "unknown" && !colorAgrees && read.suitMargin < 0.08) &&
+      (read.accepted ||
+        (colorAgrees &&
+          runnerClashes &&
+          read.rankScore >= LIMITS.rankMin &&
+          read.suitScore >= 0.75 &&
+          read.suitMargin >= 0.004));
+    // A coloured on-screen face (white rank on red, green, or black) is blurrier
+    // than a paper card. Trust it when the rank is clear and the face colour
+    // agrees with the suit, even if the suit shape is a near tie.
+    const screen =
+      relaxed &&
+      pair.light &&
+      colorAgrees &&
+      read.rankScore >= 0.58 &&
+      read.rankMargin >= 0.12 &&
+      read.suitScore >= 0.66 &&
+      read.confidence >= 0.58 &&
+      read.suitMargin >= (read.suitScore >= 0.84 ? 0.002 : 0.006);
+    if (!strict && !screen) continue;
     const quad = boxQuad(box.x + pair.x - 2, box.y + pair.y - 2, pair.w + 4, pair.h + 4);
     found.push({ read: { ...read, accepted: true }, quad, at: centroid(quad) });
   }
