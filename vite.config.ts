@@ -4,12 +4,14 @@ import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
-  base: "/card-spotter/",
+  base: "/Card-Spotter/",
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
       registerType: "autoUpdate",
+      // GitHub Pages serves this repo at /Card-Spotter/ (the name is case-sensitive).
+      scope: "/Card-Spotter/",
       includeAssets: ["favicon.png", "icons/apple-touch-icon.png"],
       manifest: {
         name: "Card Spotter",
@@ -19,8 +21,8 @@ export default defineConfig({
         background_color: "#10241c",
         display: "standalone",
         orientation: "portrait",
-        start_url: "/card-spotter/",
-        scope: "/card-spotter/",
+        start_url: "/Card-Spotter/",
+        scope: "/Card-Spotter/",
         icons: [
           { src: "icons/icon-192.png", sizes: "192x192", type: "image/png" },
           { src: "icons/icon-512.png", sizes: "512x512", type: "image/png" },
@@ -30,7 +32,7 @@ export default defineConfig({
       workbox: {
         maximumFileSizeToCacheInBytes: 20 * 1024 * 1024,
         globPatterns: ["**/*.{js,css,html,svg,png,json,wasm,ico,webmanifest}"],
-        navigateFallback: "/card-spotter/index.html",
+        navigateFallback: "/Card-Spotter/index.html",
       },
     }),
   ],

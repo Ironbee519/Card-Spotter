@@ -26,15 +26,11 @@ This https address is a temporary tunnel from the computer that is serving the b
 
 ## A lasting address
 
-The build is set up for GitHub Pages at [https://ironbee519.github.io/card-spotter/](https://ironbee519.github.io/card-spotter/). That site is not live yet. This machine can read the GitHub account Ironbee519, and it cannot create a repository, push to GitHub, or turn Pages on.
+The build is set up for GitHub Pages at [https://ironbee519.github.io/Card-Spotter/](https://ironbee519.github.io/Card-Spotter/). GitHub Pages paths are case-sensitive, and the repository name is `Card-Spotter`.
 
-The static site uses the path `/card-spotter/` for the page, the script, the service worker (`scope: /card-spotter/`), the manifest, the combos worker, and `templates.json`. `.github/workflows/pages.yml` runs `npm ci` and `npm run build`, then deploys `dist`.
+The static site uses the path `/Card-Spotter/` for the page, the script, the service worker (`scope: /Card-Spotter/`), the manifest, the combos worker, and `templates.json`. `.github/workflows/pages.yml` runs `npm ci` and `npm run build`, then deploys `dist`.
 
-To finish hosting:
-
-1. Create a public repository named `card-spotter` under Ironbee519.
-2. Push this `main` branch to it.
-3. In the repository settings, set Pages to deploy from GitHub Actions (the workflow above does the deploy on each push to `main`).
+To finish hosting, in the repository settings set Pages to deploy from GitHub Actions (the workflow above does the deploy on each push to `main`).
 
 ## Run it yourself
 
