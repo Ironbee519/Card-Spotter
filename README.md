@@ -26,16 +26,15 @@ This https address is a temporary tunnel from the computer that is serving the b
 
 ## A lasting address
 
-There is no permanent public site yet, and this machine cannot create one.
+The build is set up for GitHub Pages at [https://ironbee519.github.io/card-spotter/](https://ironbee519.github.io/card-spotter/). That site is not live yet. This machine can read the GitHub account Ironbee519, and it cannot create a repository, push to GitHub, or turn Pages on.
 
-- The Origin repository is private, and Origin does not host the built page.
-- Nothing here is logged into Vercel or Netlify, so those hosts are not connected.
+The static site uses the path `/card-spotter/` for the page, the script, the service worker (`scope: /card-spotter/`), the manifest, the combos worker, and `templates.json`. `.github/workflows/pages.yml` runs `npm ci` and `npm run build`, then deploys `dist`.
 
-To get a URL that stays up, connect Vercel (or another static host) to this Origin repository:
+To finish hosting:
 
-1. In Vercel, import the Origin repository. If Vercel cannot see it because the repo is private, grant that Vercel account access, or publish the repository.
-2. Build command: `npm run build`. Output directory: `dist`.
-3. Deploy, then open the `https://….vercel.app` address on the phone and allow the camera, as above.
+1. Create a public repository named `card-spotter` under Ironbee519.
+2. Push this `main` branch to it.
+3. In the repository settings, set Pages to deploy from GitHub Actions (the workflow above does the deploy on each push to `main`).
 
 ## Run it yourself
 

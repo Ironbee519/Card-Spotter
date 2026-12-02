@@ -6,7 +6,9 @@ import { useScanner } from "./hooks/useScanner.ts";
 import { SUIT_SYMBOL, cardName, isRedSuit } from "./lib/names.ts";
 import type { CardHit } from "./vision/types.ts";
 
-const SAMPLES = ["/samples/ace-of-spades.jpg", "/samples/ten-of-hearts.jpg", "/samples/queen-of-diamonds.jpg"];
+const SAMPLES = ["ace-of-spades.jpg", "ten-of-hearts.jpg", "queen-of-diamonds.jpg"].map(
+  (name) => `${import.meta.env.BASE_URL}samples/${name}`,
+);
 
 export default function App() {
   const scanner = useScanner();

@@ -116,7 +116,7 @@ async function readTemplateDoc(): Promise<TemplateDoc> {
     const url = new URL("../../public/templates.json", import.meta.url);
     return JSON.parse(readFileSync(url, "utf8")) as TemplateDoc;
   }
-  const response = await fetch("/templates.json");
+  const response = await fetch(`${import.meta.env.BASE_URL}templates.json`);
   if (!response.ok) throw new Error("Could not load the card templates.");
   return (await response.json()) as TemplateDoc;
 }
